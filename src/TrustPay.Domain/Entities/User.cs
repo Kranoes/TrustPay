@@ -10,7 +10,7 @@ namespace TrustPay.Domain.Entities
     public class User : AggregateRoot<Guid>
     {
         public string Name { get; private set; } = null!;
-        
+        public Guid Version { get; private set; }
         public string Email { get; private set; } = null!;
         public double AvgRating { get; private set; }
         public string PasswordHash { get; private set; } = null!;
@@ -154,10 +154,15 @@ namespace TrustPay.Domain.Entities
             }
 
             var countOfActiveTokens = _refreshTokens.Count(t => t.IsActive);
-            if (countOfActiveTokens > MaxActiveTokens )
+            while (countOfActiveTokens >= MaxActiveTokens )
             {
-                var oldestToken = _refreshTokens.OrderBy(t => t.CreatedAt).First(t=>t.IsActive);
+                var oldestToken = _refreshTokens.OrderBy(t => t.CreatedAt).FirstOrDefault(t=>t.IsActive);
+                if (oldestToken is null)
+                {
+                    break;
+                }
                 RevokeRefreshToken(oldestToken.TokenHash);
+                countOfActiveTokens--;
             }
             var countOfAbandoned = _refreshTokens.Count(t=>t.IsRevoked);
             if (countOfAbandoned >= MaxAbandonedToken)
@@ -174,6 +179,7 @@ namespace TrustPay.Domain.Entities
                 }
             }
             _refreshTokens.Add(result.Value);
+            Version = Guid.NewGuid();
             return Result.Success();
         }
 
