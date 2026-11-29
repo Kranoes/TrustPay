@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Text;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using TrustPay.Application.Common.Authentication.DTOs;
 using TrustPay.Application.Common.Interfaces;
 using TrustPay.Application.Common.Interfaces.Auth;
@@ -50,15 +51,23 @@ namespace TrustPay.Application.Common.Authentication.Commands.RefreshToken
             {
                 return resultAdd.Error;
             }
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-            var response = new AuthenticationResponse(
-                user.Id,
-                user.Name,
-                user.Email,
-                newAccessToken,
-                newRefreshToken
-                );
-            return Result<AuthenticationResponse>.Success(response);
+            try { 
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                var response = new AuthenticationResponse(
+                    user.Id,
+                    user.Name,
+                    user.Email,
+                    newAccessToken,
+                    newRefreshToken
+                    );
+                return Result<AuthenticationResponse>.Success(response);
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                return Error.Conflict("RefreshToken.ConcurrencyConflict", "Токен был обновлен из другой сессии,повторите попытку");
+            }
+
         }
     }
 }
+

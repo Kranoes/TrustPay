@@ -1,5 +1,7 @@
 ﻿using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using TrustPay.Application.Common.Authentication.Commands.RefreshToken;
 using TrustPay.Application.Common.Authentication.DTOs;
 using TrustPay.Application.Common.Interfaces;
@@ -74,6 +76,36 @@ namespace TrustPay.UnitTests.Application.Authentication.Commands
 
         }
         [Fact]
+        public async Task Handle_ShouldReturnErrorOfConcurrency_WhenTokenCallsAreConflicts()
+        {
+            var oldRefreshToken = "valid refresh token";
+            var oldTokenHash = "valid token hash old";
+            var newAcessToken = "new acess token";
+            var newRefreshToken = "new Refresh Token";
+            var tokenExpiration = DateTime.UtcNow.AddDays(7);
+            var newTokenHash = "hashed token";
+            var command = new RefreshTokenCommand(oldRefreshToken);
+            var testUser = CreateTestUser(Guid.NewGuid());
+            var error = new DbUpdateConcurrencyException();
+            _jwtTokenGeneratorMock.GetRefreshTokenHash(oldRefreshToken)
+                .Returns(oldTokenHash);
+            testUser.AddRefreshToken(oldTokenHash, DateTime.UtcNow.AddDays(1));
+            _userRepositoryMock.GetByRefreshTokenAsync(oldTokenHash, Arg.Any<CancellationToken>())
+                .Returns(testUser);
+            _jwtTokenGeneratorMock.GenerateAccessToken(testUser)
+                .Returns(newAcessToken);
+            _jwtTokenGeneratorMock.GenerateRefreshToken()
+                .Returns((newRefreshToken, newTokenHash, tokenExpiration));
+            _unitOfWorkMock.SaveChangesAsync(Arg.Any<CancellationToken>()).ThrowsAsync<int>(error);
+
+            var result = await _handler.Handle(command, CancellationToken.None);
+
+            await _unitOfWorkMock.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+            result.IsFailure.Should().BeTrue();
+            result.Error.Type.Should().Be(ErrorType.Conflict);
+            result.Error.Code.Should().Be("RefreshToken.ConcurrencyConflict");
+        }
+        [Fact]
         public async Task Handle_ShouldReturnSuccessWithTokens_WhenRefreshTokenIsValid()
         {
             var oldRefreshToken = "valid refresh token";
@@ -106,6 +138,7 @@ namespace TrustPay.UnitTests.Application.Authentication.Commands
                 ));
             await _unitOfWorkMock.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
         }
+        
         
         private static User CreateTestUser(Guid userId)
         {

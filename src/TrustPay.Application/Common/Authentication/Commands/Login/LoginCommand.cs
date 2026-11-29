@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Text;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using TrustPay.Application.Common.Authentication.DTOs;
 using TrustPay.Application.Common.Interfaces;
 using TrustPay.Application.Common.Interfaces.Auth;
@@ -28,32 +29,38 @@ namespace TrustPay.Application.Common.Authentication.Commands.Login
         }
         public async Task<Result<AuthenticationResponse>> Handle(LoginCommand request, CancellationToken cancellationToken)
         {
-            var user = await _userRepository.GetByEmailAsync(request.Email,cancellationToken);
+            var user = await _userRepository.GetByEmailAsync(request.Email, cancellationToken);
             if (user is null || !_passwordHasher.VerifyPassword(user.PasswordHash, request.Password))
             {
                 return Error.Unauthorized("Auth.InvalidCredentials", "Неверный email или пароль.");
             }
             var token = _jwtTokenGenerator.GenerateAccessToken(user);
-            var (refreshToken,refreshTokenHash,expireAt) = _jwtTokenGenerator.GenerateRefreshToken();
+            var (refreshToken, refreshTokenHash, expireAt) = _jwtTokenGenerator.GenerateRefreshToken();
             var resultAdd = user.AddRefreshToken(refreshTokenHash, expireAt);
             if (resultAdd.IsFailure)
             {
                 return resultAdd.Error;
             }
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-            var response = new AuthenticationResponse(
-                Id: user.Id,
-                NickName: user.Name,
-                Email: user.Email,
-                Token: token,
-                RefreshToken: refreshToken
-                );
-           
-            return Result<AuthenticationResponse>.Success(response);
+            try
+            {
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                var response = new AuthenticationResponse(
+                    Id: user.Id,
+                    NickName: user.Name,
+                    Email: user.Email,
+                    Token: token,
+                    RefreshToken: refreshToken
+                    );
+
+                return Result<AuthenticationResponse>.Success(response);
+            }
+            catch (DbUpdateConcurrencyException)
+            { return Error.Conflict("RefreshToken.ConcurrencyConflict","Был произведен логин из другой сессии.Повторите попытку."); }
+            }
+
         }
+
+
+
     }
-
-
-
-}
