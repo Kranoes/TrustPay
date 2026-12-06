@@ -21,6 +21,9 @@ namespace TrustPay.Infrastructure.Persistence.Configurations
             builder.Property(u => u.CreatedAt)
                 .IsRequired();
 
+            builder.Property(u => u.Version)
+                .IsConcurrencyToken();
+
             builder.Property(u => u.CountOfValuations)
                 .IsRequired();
 

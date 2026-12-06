@@ -1,6 +1,8 @@
 ﻿using System.Reflection.Metadata;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using TrustPay.Application.Common.Authentication.Commands.Login;
 using TrustPay.Application.Common.Authentication.Commands.RefreshToken;
 using TrustPay.Application.Common.Authentication.DTOs;
@@ -73,6 +75,33 @@ namespace TrustPay.UnitTests.Application.Authentication.Commands.Login
             
         }
         [Fact]
+        public async Task Handle_ShouldThrowException_WhenConflictOfConcurrency()
+        {
+            var email = "valid@gmail.com";
+            var password = "ValidPassword2%";
+            var expectedAccessToken = "mocked_access_token";
+            var expectedRefreshToken = "mocked_refresh_token";
+            var tokenHash = "mocked_token_hash";
+            var error = new DbUpdateConcurrencyException();
+            var command = new LoginCommand(email, password);
+            var user = CreateTestUser(email);
+
+            _userRepositoryMock.GetByEmailAsync(email, Arg.Any<CancellationToken>())
+                .Returns(user);
+            _passwordHasherMock.VerifyPassword(user.PasswordHash, password)
+                .Returns(true);
+            _jwtTokenGeneratorMock.GenerateAccessToken(user).Returns(expectedAccessToken);
+            _jwtTokenGeneratorMock.GenerateRefreshToken().Returns((expectedRefreshToken, tokenHash, DateTime.UtcNow.AddDays(7)));
+            _unitOfWorkMock.SaveChangesAsync(Arg.Any<CancellationToken>()).ThrowsAsync(error);
+
+            var result = await _handler.Handle(command, CancellationToken.None);
+
+            result.IsFailure.Should().BeTrue();
+            result.Error.Type.Should().Be(ErrorType.Conflict);
+            result.Error.Code.Should().Be("RefreshToken.ConcurrencyConflict");
+            await _unitOfWorkMock.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        }
+        [Fact]
         public async Task Handle_ShouldReturnSuccess_WhenCredentialsAreValid()
         {
             var email = "valid@gmail.com";
@@ -100,6 +129,7 @@ namespace TrustPay.UnitTests.Application.Authentication.Commands.Login
             await _unitOfWorkMock.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
 
         }
+        
         private static User CreateTestUser()
         {
             return User.Create("test@example.com", "TestUser", "PasswordHash", UserRole.User).Value;
